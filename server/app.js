@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { mergeCommasPayments, readCommasPayments } from "./commas-payments.js";
 import { installOperations } from "./operations.js";
 import { requireRole } from "./roles.js";
+import { installIntegrations } from "./integrations.js";
 import { installEod } from "./eod.js";
 import { installTracker } from "./tracker.js";
 import { installAuth } from "./auth.js";
@@ -47,6 +48,7 @@ export function createApp({
     const { name, role, salesRole } = req.staff;
     res.json({ name, role, salesRole });
   });
+  installIntegrations(app, db, env);
   installEod(app, db, env.APP_ORIGIN);
   installOperations(app, db, env.APP_ORIGIN, loadLocalSource);
   app.use(

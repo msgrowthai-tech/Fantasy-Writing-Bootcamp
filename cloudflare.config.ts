@@ -16,6 +16,9 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       COMMAS_PAYMENTS_ENABLED: bindings.text("true"),
+      ICLOSED_API_KEY: bindings.secret(),
+      AIRWALLEX_CLIENT_ID: bindings.secret(),
+      AIRWALLEX_API_KEY: bindings.secret(),
       SUPABASE_URL: bindings.text("https://tmqzvavoknokdydgskew.supabase.co"),
       SUPABASE_PUBLISHABLE_KEY: bindings.secret(),
       SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),

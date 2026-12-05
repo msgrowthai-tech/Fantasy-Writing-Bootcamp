@@ -76,14 +76,16 @@ export function mergeCommasPayments(model, feed) {
   return model;
 }
 
-export async function readCommasPayments(db) {
+export async function readCommasPayments(db, { since } = {}) {
   const payments = [];
   for (let offset = 0; ; offset += 500) {
-    const { data, error } = await db
+    let query = db
       .from("fwb_commas_payments")
       .select(
         "transaction_id,paid_at,gross_amount,payer_email,payer_name,product_name,processing_fee,net_received",
-      )
+      );
+    if (since) query = query.gte("paid_at", since);
+    const { data, error } = await query
       .order("transaction_id")
       .range(offset, offset + 499);
     if (error) throw error;

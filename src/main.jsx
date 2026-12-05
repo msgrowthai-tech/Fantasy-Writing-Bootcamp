@@ -35,6 +35,7 @@ import {
   CircleDollarSign,
   Target,
   Compass,
+  Plug,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -51,6 +52,7 @@ import "./styles.css";
 import TeamWorkspace, { EodChecklist } from "./TeamWorkspaces.jsx";
 import WorkspaceOperations from "./WorkspaceOperations.jsx";
 import SalesReporting from "./SalesReporting.jsx";
+import Integrations from "./Integrations.jsx";
 import CoachingTracker from "./CoachingTracker.jsx";
 const money = (v, d = 0) =>
   new Intl.NumberFormat("en-US", {
@@ -73,6 +75,7 @@ const nav = [
   ["Coaching tracker", Layers],
   ["Leads & marketing", Users],
   ["Data & reconciliation", Database],
+  ["Integrations", Plug],
 ];
 function Badge({ children, tone = "green" }) {
   return <span className={"badge " + tone}>{children}</span>;
@@ -278,7 +281,9 @@ function App() {
           ? "Sales team reporting"
           : /^\/data-reconciliation\/?$/.test(window.location.pathname)
             ? "Data & reconciliation"
-            : "Overview",
+            : /^\/integrations\/?$/.test(window.location.pathname)
+              ? "Integrations"
+              : "Overview",
     ),
     [range, setRange] = useState("All time"),
     [search, setSearch] = useState(""),
@@ -439,6 +444,7 @@ function App() {
       "Coaching tracker": "/bootcamp-tracker/",
       "Sales team reporting": "/sales-reporting/",
       "Data & reconciliation": "/data-reconciliation/",
+      Integrations: "/integrations/",
     };
     if (routes[p] || routes[page]) {
       window.history.replaceState(null, "", routes[p] || "/");
@@ -618,6 +624,7 @@ function App() {
   };
   const title = {
     Overview: "A clearer view of your business.",
+    Integrations: "Integrations",
     Transactions: "Every payment. One place.",
     "Sales & commissions": "The people behind the growth.",
     "Coaching tracker": "Coaching tracker",
@@ -670,6 +677,7 @@ function App() {
               {[
                 "Overview",
                 "Data & reconciliation",
+                "Integrations",
                 "Coaching tracker",
                 "Sales team reporting",
                 "Daily EOD checklist",
@@ -768,7 +776,7 @@ function App() {
             {page !== "Coaching tracker" &&
               page !== "Sales team reporting" &&
               page !== "Daily EOD checklist" &&
-              page !== "Data & reconciliation" && (
+              page !== "Data & reconciliation" && page !== "Integrations" && (
                 <div className="filters">
                   <CalendarDays size={16} />
                   <select
@@ -815,7 +823,7 @@ function App() {
           {page !== "Coaching tracker" &&
             page !== "Sales team reporting" &&
             page !== "Daily EOD checklist" &&
-            page !== "Data & reconciliation" && (
+            page !== "Data & reconciliation" && page !== "Integrations" && (
               <div className="sourceStrip">
                 <span>
                   <span className="snapshotDot" /> Data through {trailingEnd}{" "}
@@ -836,6 +844,7 @@ function App() {
               initialQuery={trackerTarget.query}
             />
           )}
+          {page === "Integrations" && <Integrations />}
           {page === "Sales team reporting" && <SalesReporting />}
           {page === "Daily EOD checklist" && <EodChecklist />}
           {page === "Overview" && (

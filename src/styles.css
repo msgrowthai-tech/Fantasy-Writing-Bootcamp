@@ -1608,3 +1608,35 @@ footer > span:first-child {
   text-underline-offset: 3px;
   background: transparent;
 }
+
+.integrationHeader { flex-wrap: wrap; gap: 14px; }
+.integrationHeader p { margin: 6px 0 0; color: #65564b; }
+.integrationGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr));
+  gap: 16px;
+}
+.integrationCard { display: flex; flex-direction: column; min-width: 0; padding: 20px; }
+.integrationProvider { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.integrationProvider img { object-fit: contain; border-radius: 8px; }
+.integrationProvider h3 { margin: 0; font-size: 16px; }
+.integrationStatus {
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: #f0ebe5;
+  color: #55463a;
+  font-size: 11px;
+  font-weight: 600;
+}
+.integrationStatus.connected { background: #e5f2e7; color: #245438; }
+.integrationStatus.error { background: #fceae4; color: #863423; }
+.integrationCard p { margin: 12px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.integrationMetrics { margin: 0 0 12px; }
+.integrationMetrics > div { padding: 10px 0; border-top: 1px solid #eee5dc; }
+.integrationMetrics dt { font-size: 12px; color: #65564b; }
+.integrationMetrics dd { margin: 4px 0 0; font-weight: 600; }
+.integrationCard footer { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: auto; padding-top: 12px; }
+.integrationCard footer time { font-size: 11px; color: #65564b; }
+.integrationCard footer a, .integrationRefresh { display: inline-flex; align-items: center; gap: 6px; }
+.integrationRefresh { min-height: 40px; padding: 8px 12px; border: 1px solid #dfd3c8; border-radius: 8px; background: #fff; color: #43352c; }
