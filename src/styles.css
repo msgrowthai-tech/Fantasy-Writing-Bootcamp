@@ -1640,3 +1640,19 @@ footer > span:first-child {
 .integrationCard footer time { font-size: 11px; color: #65564b; }
 .integrationCard footer a, .integrationRefresh { display: inline-flex; align-items: center; gap: 6px; }
 .integrationRefresh { min-height: 40px; padding: 8px 12px; border: 1px solid #dfd3c8; border-radius: 8px; background: #fff; color: #43352c; }
+
+.sidebar { overflow-y: auto; overscroll-behavior: contain; }
+.sidebar nav { flex-shrink: 0; }
+.sidebar .navItem { min-height: 40px; }
+.sidebar .navItem:hover:not(.active) { background: #f3eee8; }
+.sidebar .sidebarBottom { padding-top: 18px; }
+.sidebarBackdrop { display: none; }
+@media (max-width: 760px) {
+  .sidebar { visibility: hidden; }
+  .sidebar.open { visibility: visible; }
+  .sidebarBackdrop { display: block; position: fixed; inset: 0; z-index: 19; background: #271a1255; }
+}
+.integrationActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.integrationForm { display: grid; gap: 10px; }
+.integrationForm label { display: grid; gap: 4px; font-size: 13px; }
+.integrationForm input { min-width: 0; width: 100%; padding: 8px; border: 1px solid #dfd3c8; border-radius: 6px; background: white; color: #43352c; }

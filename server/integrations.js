@@ -1,96 +1,163 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { readCommasPayments } from "./commas-payments.js";
 import { requireRole } from "./roles.js";
 
-const day = 86_400_000;
-const airwallexApi = "https://api.airwallex.com/api/v1";
+const providers = ["commas", "iclosed", "airwallex"];
+const airwallex = "https://api.airwallex.com/api/v1";
 
-async function providerJson(url, options) {
+async function json(url, options) {
   const response = await fetch(url, {
-    ...options,
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
+    ...options, redirect: "error", signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error("Provider request failed.");
+  if (!response.ok) throw new Error("Provider request failed");
   return response.json();
 }
 
+function encryptedCredentials(secret, provider, value, decrypt = false) {
+  const key = Buffer.from(hkdfSync("sha256", secret, "fwb-integrations", provider, 32));
+  if (decrypt) {
+    const [iv, tag, ciphertext] = value.split(".").map((part) => Buffer.from(part, "base64url"));
+    const cipher = createDecipheriv("aes-256-gcm", key, iv);
+    cipher.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([cipher.update(ciphertext), cipher.final()]));
+  }
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+  return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString("base64url")).join(".");
+}
+
+async function pull(provider, credentials, db) {
+  const now = new Date();
+  const until = now.toISOString();
+  const from = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  if (provider === "commas") {
+    const rows = (await readCommasPayments(db, { since: from }))
+      .filter((row) => Date.parse(row.paid_at) <= now.getTime());
+    return {
+      count: rows.length,
+      gross: rows.reduce((total, row) => total + Math.round(Number(row.gross_amount) * 100), 0) / 100,
+      missingSettlement: rows.filter((row) => row.net_received == null).length,
+    };
+  }
+  if (provider === "iclosed") {
+    const deals = new Map();
+    for (let page = 0; page < 10; page++) {
+      const query = new URLSearchParams({
+        transactionType: "WON", limit: "200", page: String(page), timeFrom: from, timeTo: until,
+      });
+      const { data } = await json("https://public.api.iclosed.io/v1/deals?" + query, {
+        headers: { Authorization: "Bearer " + credentials.apiKey },
+      });
+      if (!Array.isArray(data?.deals) || !Number.isSafeInteger(data.count) ||
+          data.count < 0 || data.deals.some((deal) => !Number.isSafeInteger(deal.id)))
+        throw new Error("Invalid deals response");
+      for (const { id, time, value } of data.deals) {
+        deals.set(id, { id, time, value: Number.isFinite(Number(value)) && value != null ? Number(value) : null });
+      }
+      if ((page + 1) * 200 >= data.count && deals.size === data.count)
+        return { won: deals.size, deals: [...deals.values()] };
+    }
+    throw new Error("Could not retrieve all deals");
+  }
+  const session = await json(airwallex + "/authentication/login", {
+    method: "POST",
+    headers: { "x-client-id": credentials.clientId, "x-api-key": credentials.apiKey },
+  });
+  if (typeof session.token !== "string" || !session.token) throw new Error("Invalid token response");
+  const balances = await json(airwallex + "/balances/current?account_type=cash", {
+    headers: { Authorization: "Bearer " + session.token },
+  });
+  if (!Array.isArray(balances) || balances.some((row) =>
+    !/^[A-Z]{3}$/.test(row.currency) ||
+    !Number.isFinite(row.available_amount) || !Number.isFinite(row.pending_amount)))
+    throw new Error("Invalid balance response");
+  return { balances: balances.map((row) => ({
+    currency: row.currency, available: row.available_amount, pending: row.pending_amount,
+  })) };
+}
+
 export function installIntegrations(app, db, env) {
-  let airwallexToken;
-  let activeCheck;
+  const owner = requireRole("owner");
+  const secret = env.INTEGRATION_ENCRYPTION_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+  const prefix = "fwb-integration-";
+  const table = () => db.from("source_snapshots");
+  const defaults = {
+    commas: env.COMMAS_PAYMENTS_ENABLED === "true" ? {} : null,
+    iclosed: env.ICLOSED_API_KEY ? { apiKey: env.ICLOSED_API_KEY } : null,
+    airwallex: env.AIRWALLEX_API_KEY && env.AIRWALLEX_CLIENT_ID
+      ? { apiKey: env.AIRWALLEX_API_KEY, clientId: env.AIRWALLEX_CLIENT_ID } : null,
+  };
 
-  async function readAirwallex() {
-    if (!airwallexToken || Date.parse(airwallexToken.expires_at) <= Date.now() + 60_000) {
-      const session = await providerJson(airwallexApi + "/authentication/login", {
-        method: "POST",
-        headers: { "x-client-id": env.AIRWALLEX_CLIENT_ID, "x-api-key": env.AIRWALLEX_API_KEY },
-      });
-      if (!session.token || !Number.isFinite(Date.parse(session.expires_at)))
-        throw new Error("Invalid Airwallex token response.");
-      airwallexToken = session;
-    }
-    let balances;
-    try {
-      balances = await providerJson(airwallexApi + "/balances/current?account_type=cash", {
-        headers: { Authorization: "Bearer " + airwallexToken.token },
-      });
-    } catch (error) {
-      airwallexToken = undefined;
-      throw error;
-    }
-    if (!Array.isArray(balances) || balances.some((row) =>
-      !/^[A-Z]{3}$/.test(row.currency) ||
-      !Number.isFinite(row.available_amount) ||
-      !Number.isFinite(row.pending_amount)
-    )) throw new Error("Invalid Airwallex balance response.");
-    return { balances: balances.map((row) => ({
-      currency: row.currency,
-      available: row.available_amount,
-      pending: row.pending_amount,
-    })) };
+  function summary(provider, row) {
+    const { checkedAt, metrics, credentials } = row?.payload || {};
+    if (!metrics) return { status: credentials || (db && defaults[provider]) ? "ready" : "setup" };
+    const { deals, ...publicMetrics } = metrics;
+    return { status: "connected", checkedAt, ...publicMetrics };
   }
 
-  async function check(enabled, read) {
-    if (!enabled) return { status: "setup" };
+  app.get("/api/integrations", owner, async (_req, res) => {
     try {
-      const summary = await read();
-      return { status: "connected", checkedAt: new Date().toISOString(), ...summary };
+      const rows = db ? await table().select("id,payload").in("id", providers.map((id) => prefix + id)) : {};
+      if (rows.error) throw rows.error;
+      res.json(Object.fromEntries(providers.map((id) =>
+        [id, summary(id, rows.data?.find((row) => row.id === prefix + id))])));
     } catch {
-      return { status: "error", checkedAt: new Date().toISOString() };
+      res.status(503).json({ error: "Could not load saved integration data." });
     }
-  }
+  });
 
-  async function refresh() {
-    const now = Date.now();
-    const from = new Date(now - 30 * day).toISOString();
-    const until = new Date(now).toISOString();
-    const [commas, iclosed, airwallex] = await Promise.all([
-      check(db && env.COMMAS_PAYMENTS_ENABLED === "true", async () => {
-        const rows = await readCommasPayments(db, { since: from });
-        const recent = rows.filter((row) => Date.parse(row.paid_at) <= now);
-        return {
-          count: recent.length,
-          gross: recent.reduce((total, row) => total + Math.round(Number(row.gross_amount) * 100), 0) / 100,
-          missingSettlement: recent.filter((row) => row.net_received == null).length,
-        };
-      }),
-      check(env.ICLOSED_API_KEY, async () => {
-        const query = new URLSearchParams({
-          transactionType: "WON", limit: "1", timeFrom: from, timeTo: until,
-        });
-        const result = await providerJson("https://public.api.iclosed.io/v1/deals?" + query, {
-          headers: { Authorization: "Bearer " + env.ICLOSED_API_KEY },
-        });
-        if (!Number.isSafeInteger(result.data?.count) || result.data.count < 0)
-          throw new Error("Invalid iClosed deal count.");
-        return { won: result.data.count };
-      }),
-      check(env.AIRWALLEX_CLIENT_ID && env.AIRWALLEX_API_KEY, readAirwallex),
-    ]);
-    return { commas, iclosed, airwallex };
-  }
-
-  app.get("/api/integrations", requireRole("owner"), async (_req, res) => {
-    activeCheck ??= refresh().finally(() => { activeCheck = undefined; });
-    res.json(await activeCheck);
+  app.post("/api/integrations/:provider/:action", owner, async (req, res) => {
+    const { provider, action } = req.params;
+    const origin = env.APP_ORIGIN || req.protocol + "://" + req.get("host");
+    if (req.get("origin") !== origin || !req.is("application/json")) return res.sendStatus(403);
+    if (!providers.includes(provider) || !["connect", "sync"].includes(action) ||
+        (provider === "commas" && action === "connect")) return res.sendStatus(404);
+    if (!db || !secret) return res.status(503).json({ error: "Integration storage is unavailable." });
+    const id = prefix + provider;
+    let row;
+    let credentials;
+    try {
+      const result = await table().select("payload,imported_at").eq("id", id).maybeSingle();
+      if (result.error) throw result.error;
+      row = result.data;
+      if (action === "connect") {
+        const { apiKey, clientId } = req.body || {};
+        if (typeof apiKey !== "string" || !/^[!-~]{8,1000}$/.test(apiKey) ||
+          (provider === "iclosed" && !apiKey.startsWith("iclosed_")) ||
+          (provider === "airwallex" && (typeof clientId !== "string" || !/^[!-~]{1,200}$/.test(clientId))))
+          return res.status(400).json({ error: "Check the credential format and try again." });
+        credentials = provider === "airwallex" ? { apiKey, clientId } : { apiKey };
+      } else {
+        credentials = row?.payload.credentials
+          ? encryptedCredentials(secret, provider, row.payload.credentials, true)
+          : defaults[provider];
+      }
+    } catch {
+      return res.status(503).json({ error: "Could not read the connection. Reconnect if the key changed." });
+    }
+    if (!credentials) return res.status(409).json({ error: "Connect this provider first." });
+    let metrics;
+    try {
+      metrics = await pull(provider, credentials, db);
+    } catch {
+      return res.status(502).json({ error: "The provider could not be read. Check the key, read permissions, and provider status." });
+    }
+    try {
+      const checkedAt = new Date().toISOString();
+      const payload = { metrics, checkedAt, credentials: action === "connect"
+        ? encryptedCredentials(secret, provider, credentials)
+        : row?.payload.credentials };
+      const update = { payload, imported_at: checkedAt };
+      const result = row
+        ? await table().update(update).eq("id", id).eq("imported_at", row.imported_at).select("id")
+        : await table().insert({ id, ...update }).select("id");
+      if (result.error?.code === "23505" || (!result.error && !result.data?.length))
+        return res.status(409).json({ error: "This connection changed during sync. Try again." });
+      if (result.error) throw result.error;
+      res.json(summary(provider, { payload }));
+    } catch {
+      res.status(503).json({ error: "The provider responded, but Supabase could not save the sync." });
+    }
   });
 }

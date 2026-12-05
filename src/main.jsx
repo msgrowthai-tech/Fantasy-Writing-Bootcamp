@@ -34,7 +34,6 @@ import {
   TrendingUp,
   CircleDollarSign,
   Target,
-  Compass,
   Plug,
 } from "lucide-react";
 import {
@@ -636,7 +635,8 @@ function App() {
   }[page];
   return (
     <div className="app">
-      <aside className={mobile ? "sidebar open" : "sidebar"}>
+      {mobile && <button className="sidebarBackdrop" aria-label="Close menu" onClick={() => setMobile(false)} />}
+      <aside id="workspace-sidebar" className={mobile ? "sidebar open" : "sidebar"}>
         <a
           className="brand"
           href="#"
@@ -698,11 +698,12 @@ function App() {
           )}
         </div>
         <p className="navLabel">WORKSPACE</p>
-        <nav>
+        <nav aria-label="Workspace">
           {nav.map(([name, Icon]) => (
             <button
               key={name}
               className={page === name ? "navItem active" : "navItem"}
+              aria-current={page === name ? "page" : undefined}
               onClick={() =>
                 name === "Coaching tracker"
                   ? openCoachingTracker("Review queue")
@@ -718,15 +719,6 @@ function App() {
           ))}
         </nav>
         <div className="sidebarBottom">
-          <div className="chapter">
-            <Compass size={22} />
-            <h4>Write the next chapter.</h4>
-            <p>
-              A little clarity.
-              <br />A lot of possibility.
-            </p>
-            <span>YOUR BUSINESS, IN FOCUS</span>
-          </div>
           <div className="profile">
             <span className="workspaceAvatar">JH</span>
             <div>
@@ -743,6 +735,8 @@ function App() {
             <button
               className="mobileMenu"
               aria-label="Toggle menu"
+              aria-controls="workspace-sidebar"
+              aria-expanded={mobile}
               onClick={() => setMobile(!mobile)}
             >
               <Menu size={20} />
@@ -1413,8 +1407,7 @@ function App() {
                   "Attributed contacts",
                   leads.filter((c) => c.source !== "Unattributed").length,
                   "UTM source present",
-                  Compass,
-                )}
+                                )}
               </div>
               <div className="overviewGrid">
                 <section className="panel">
