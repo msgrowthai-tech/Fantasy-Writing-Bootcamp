@@ -51,6 +51,7 @@ import "./styles.css";
 import TeamWorkspace, { EodChecklist } from "./TeamWorkspaces.jsx";
 import WorkspaceOperations from "./WorkspaceOperations.jsx";
 import SalesReporting from "./SalesReporting.jsx";
+import { paymentSource, paymentStatus } from "../shared/payment-status.js";
 import Integrations from "./Integrations.jsx";
 import CoachingTracker from "./CoachingTracker.jsx";
 const money = (v, d = 0) =>
@@ -560,14 +561,12 @@ function App() {
     { label: "Amount", render: (r) => <strong>{money(r.amount, 2)}</strong> },
     {
       label: "Source",
-      render: (r) => <span>{r.manual ? "Manual entry" : "Commas record"}</span>,
+      render: (r) => <span>{paymentSource(r)}</span>,
     },
     {
       label: "Status",
       render: (r) => (
-        <Badge tone={r.manual ? "amber" : "green"}>
-          {r.manual ? "Needs verification" : r.Status}
-        </Badge>
+        <Badge tone={paymentStatus(r).tone}>{paymentStatus(r).label}</Badge>
       ),
     },
     { label: "", render: () => <ArrowUpRight size={15} /> },
@@ -1597,14 +1596,12 @@ function App() {
               </button>
             </div>
             <div className="modalAmount">{money(detail.amount, 2)}</div>
-            <Badge tone={detail.manual ? "amber" : "green"}>
-              {detail.manual
-                ? "Manual · needs verification"
-                : "Recorded succeeded payment"}
-            </Badge>
+            <Badge tone={paymentStatus(detail).tone}>{paymentStatus(detail).label}</Badge>
             <dl>
               {[
                 ["Transaction ID", detail["Transaction ID"]],
+                ...(detail.providerTransactionId && detail.providerTransactionId !== detail["Transaction ID"]
+                  ? [["Commas transaction ID", detail.providerTransactionId]] : []),
                 ["Paid at", detail["Paid at"]],
                 ["Payer email", detail.Email],
                 ["Offer", detail.Offer || "Not recorded"],
