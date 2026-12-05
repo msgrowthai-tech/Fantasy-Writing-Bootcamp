@@ -48,6 +48,10 @@ import {
   Bar,
 } from "recharts";
 import "./styles.css";
+import TeamWorkspace, { EodChecklist } from "./TeamWorkspaces.jsx";
+import WorkspaceOperations from "./WorkspaceOperations.jsx";
+import SalesReporting from "./SalesReporting.jsx";
+import CoachingTracker from "./CoachingTracker.jsx";
 const money = (v, d = 0) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -63,7 +67,10 @@ const nav = [
   ["Overview", LayoutDashboard],
   ["Transactions", Wallet],
   ["Sales & commissions", TrendingUp],
+  ["Sales team reporting", Target],
+  ["Daily EOD checklist", Check],
   ["Coaching & payouts", BookOpen],
+  ["Coaching tracker", Layers],
   ["Leads & marketing", Users],
   ["Data & reconciliation", Database],
 ];
@@ -255,37 +262,90 @@ function AccountSetup({ callback, onDone }) {
 function App() {
   const [callback, setCallback] = useState(readAccountCallback);
   const [needsLogin, setNeedsLogin] = useState(false);
+  const [staff, setStaff] = useState(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [reviews, setReviews] = useState([]);
+  const [trackerTarget, setTrackerTarget] = useState({
+    view: "Review queue",
+    query: "",
+  });
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
-    [page, setPage] = useState("Overview"),
+    [page, setPage] = useState(() =>
+      /^\/bootcamp-tracker\/?$/.test(window.location.pathname)
+        ? "Coaching tracker"
+        : /^\/sales-reporting\/?$/.test(window.location.pathname)
+          ? "Sales team reporting"
+          : /^\/data-reconciliation\/?$/.test(window.location.pathname)
+            ? "Data & reconciliation"
+            : "Overview",
+    ),
     [range, setRange] = useState("All time"),
     [search, setSearch] = useState(""),
     [detail, setDetail] = useState(null),
     [mobile, setMobile] = useState(false),
-    [coachMonth, setCoachMonth] = useState("2026-10"),
+    [coachMonth, setCoachMonth] = useState(""),
     [start, setStart] = useState("2026-10-01"),
-    [end, setEnd] = useState("2026-11-10");
+    [end, setEnd] = useState("");
   const load = () => {
     setError("");
-    fetch("/api/dashboard")
-      .then((r) => {
-        if (r.status === 401) {
+    fetch("/api/workspace")
+      .then(async (response) => {
+        if (response.status === 401) {
           setNeedsLogin(true);
+          setStaff(null);
           setData(null);
-          return null;
+          return;
         }
-        if (!r.ok)
-          throw Error(
-            "Unable to load the imported data. Check the API server and workbook import.",
-          );
-        return r.json();
+        if (!response.ok) throw new Error("Unable to open the workspace.");
+        const profile = await response.json();
+        setStaff(profile);
+        if (profile.role !== "owner") return;
+        const dashboard = await fetch("/api/dashboard");
+        if (!dashboard.ok)
+          throw new Error("Unable to load the financial dashboard.");
+        const dashboardData = await dashboard.json();
+        const months = Object.keys(dashboardData.accruals).sort();
+        const currentMonth = dashboardData.asOf?.slice(0, 7);
+        setCoachMonth((selected) => {
+          if (months.includes(selected)) return selected;
+          if (months.includes(currentMonth)) return currentMonth;
+          return months.at(-1) || "";
+        });
+        setData(dashboardData);
+        fetch("/api/reconciliation-reviews")
+          .then((response) => (response.ok ? response.json() : []))
+          .then(setReviews)
+          .catch(() => {});
       })
-      .then(setData)
       .catch((e) => setError(e.message));
+  };
+  const logout = async () => {
+    await fetch("/api/logout", { method: "POST" });
+    setStaff(null);
+    setData(null);
+    setNeedsLogin(true);
   };
   useEffect(() => {
     if (!callback) load();
   }, [callback]);
+  useEffect(() => {
+    if (!workspaceOpen) return;
+    const close = (event) => {
+      if (
+        event.key === "Escape" ||
+        (event.type === "pointerdown" &&
+          !event.target.closest(".workspaceSwitcher"))
+      )
+        setWorkspaceOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", close);
+    };
+  }, [workspaceOpen]);
   if (callback)
     return (
       <AccountSetup
@@ -306,6 +366,8 @@ function App() {
         }}
       />
     );
+  if (staff && staff.role !== "owner")
+    return <TeamWorkspace staff={staff} onLogout={logout} />;
   if (!data)
     return (
       <div className="loading">
@@ -317,14 +379,32 @@ function App() {
         {error && <button onClick={load}>Try again</button>}
       </div>
     );
+  const trailingEnd = data.reportingThrough || data.asOf;
+  const snapshotEnd = new Date(trailingEnd + "T00:00:00Z");
+  const snapshotStart = new Date(snapshotEnd);
+  snapshotStart.setUTCDate(snapshotStart.getUTCDate() - 29);
+  const trailingStart = snapshotStart.toISOString().slice(0, 10);
+  const availableMonths = [
+    ...new Set(
+      data.payments
+        .map((payment) => payment.date?.slice(0, 7))
+        .filter((month) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? "")),
+    ),
+  ]
+    .sort()
+    .reverse();
+  const monthName = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   const inRange = (date) => {
     if (!date) return false;
     if (range === "All time") return true;
-    if (range === "October 2026") return date.startsWith("2026-10");
-    if (range === "November 2026") return date.startsWith("2026-11");
+    if (availableMonths.includes(range)) return date.startsWith(range);
     if (range === "Last 30 days")
-      return date >= "2026-10-12" && date <= "2026-11-10";
-    return date >= start && date <= end;
+      return date >= trailingStart && date <= trailingEnd;
+    return date >= start && date <= (end || trailingEnd);
   };
   const payments = data.payments.filter((p) => inRange(p.date)),
     leads = data.contacts.filter((c) => inRange(c.date));
@@ -345,8 +425,26 @@ function App() {
     payments.some((p) => p["Transaction ID"] === r["Transaction ID"]),
   );
   const commission = sum(selectedCommissions, "Total earned");
+  const openIssues = data.issues.filter(
+    (issue) =>
+      reviews.find((review) => review.issue_id === issue.id)?.status !==
+      "resolved",
+  ).length;
+  const openCoachingTracker = (view, query = "") => {
+    setTrackerTarget({ view, query });
+    navigate("Coaching tracker");
+  };
   const navigate = (p) => {
+    const routes = {
+      "Coaching tracker": "/bootcamp-tracker/",
+      "Sales team reporting": "/sales-reporting/",
+      "Data & reconciliation": "/data-reconciliation/",
+    };
+    if (routes[p] || routes[page]) {
+      window.history.replaceState(null, "", routes[p] || "/");
+    }
     setPage(p);
+    setWorkspaceOpen(false);
     setSearch("");
     setMobile(false);
   };
@@ -398,7 +496,23 @@ function App() {
               >
                 {cols.map((c) => (
                   <td key={c.label}>
-                    {c.render ? c.render(r) : r[c.key] || "—"}
+                    {click && !c.label ? (
+                      <button
+                        type="button"
+                        className="iconButton"
+                        aria-label={`View payment for ${r.Student || r["Transaction ID"]}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          click(r);
+                        }}
+                      >
+                        <ArrowUpRight size={15} />
+                      </button>
+                    ) : c.render ? (
+                      c.render(r)
+                    ) : (
+                      (r[c.key] ?? "—")
+                    )}
                   </td>
                 ))}
               </tr>
@@ -506,6 +620,9 @@ function App() {
     Overview: "A clearer view of your business.",
     Transactions: "Every payment. One place.",
     "Sales & commissions": "The people behind the growth.",
+    "Coaching tracker": "Coaching tracker",
+    "Sales team reporting": "Sales team reporting",
+    "Daily EOD checklist": "Daily EOD checklist",
     "Coaching & payouts": "Support the people who support your writers.",
     "Leads & marketing": "Where the next chapter begins.",
     "Data & reconciliation": "Confidence starts with good data.",
@@ -528,13 +645,49 @@ function App() {
             FANTASY WRITING<small>BOOTCAMP</small>
           </div>
         </a>
-        <div className="workspace">
-          <div className="workspaceAvatar">JH</div>
-          <div>
-            <strong>Jed Herne</strong>
-            <small>Business workspace</small>
-          </div>
-          <ChevronDown size={14} />
+        <div className="workspaceSwitcher">
+          <button
+            type="button"
+            className="workspace workspaceToggle"
+            aria-expanded={workspaceOpen}
+            aria-controls="workspace-shortcuts"
+            onClick={() => setWorkspaceOpen((open) => !open)}
+          >
+            <span className="workspaceAvatar">JH</span>
+            <span>
+              <strong>Jed Herne</strong>
+              <small>Business workspace</small>
+            </span>
+            <ChevronDown size={14} />
+          </button>
+          {workspaceOpen && (
+            <div
+              id="workspace-shortcuts"
+              className="workspaceShortcuts"
+              aria-label="Workspace shortcuts"
+            >
+              <span>Owner workspace</span>
+              {[
+                "Overview",
+                "Data & reconciliation",
+                "Coaching tracker",
+                "Sales team reporting",
+                "Daily EOD checklist",
+              ].map((name) => (
+                <button
+                  key={name}
+                  onClick={() =>
+                    name === "Coaching tracker"
+                      ? openCoachingTracker("Review queue")
+                      : navigate(name)
+                  }
+                >
+                  {name}
+                </button>
+              ))}
+              <button onClick={logout}>Sign out</button>
+            </div>
+          )}
         </div>
         <p className="navLabel">WORKSPACE</p>
         <nav>
@@ -542,12 +695,16 @@ function App() {
             <button
               key={name}
               className={page === name ? "navItem active" : "navItem"}
-              onClick={() => navigate(name)}
+              onClick={() =>
+                name === "Coaching tracker"
+                  ? openCoachingTracker("Review queue")
+                  : navigate(name)
+              }
             >
               <Icon size={19} />
               <span>{name}</span>
               {name === "Data & reconciliation" && (
-                <span className="count">{data.issues.length}</span>
+                <span className="count">{openIssues}</span>
               )}
             </button>
           ))}
@@ -566,7 +723,7 @@ function App() {
             <span className="workspaceAvatar">JH</span>
             <div>
               <strong>Executive workspace</strong>
-              <small>Read-only presentation</small>
+              <small>Owner access</small>
             </div>
             <ShieldCheck size={17} />
           </div>
@@ -590,14 +747,7 @@ function App() {
             <span className="snapshotDot" /> Imported snapshot{" "}
             <span className="divider" /> <span>USD</span>
             <div className="tinyAvatar">JH</div>
-            <button
-              aria-label="Sign out"
-              onClick={async () => {
-                await fetch("/api/logout", { method: "POST" });
-                setData(null);
-                setNeedsLogin(true);
-              }}
-            >
+            <button aria-label="Sign out" onClick={logout}>
               <LogOut size={16} />
             </button>
           </div>
@@ -609,57 +759,85 @@ function App() {
           <div className="pageHeading">
             <div>
               <h1>{title}</h1>
-              <p>Your numbers, connected. Your next move, clearer.</p>
+              <p>
+                {page === "Coaching tracker"
+                  ? "Student progress, submissions, and feedback."
+                  : "Your numbers, connected. Your next move, clearer."}
+              </p>
             </div>
-            <div className="filters">
-              <CalendarDays size={16} />
-              <select
-                aria-label="Date range"
-                value={range}
-                onChange={(e) => setRange(e.target.value)}
-              >
-                {[
-                  "All time",
-                  "October 2026",
-                  "November 2026",
-                  "Last 30 days",
-                  "Custom range",
-                ].map((r) => (
-                  <option key={r}>{r}</option>
-                ))}
-              </select>
-            </div>
+            {page !== "Coaching tracker" &&
+              page !== "Sales team reporting" &&
+              page !== "Daily EOD checklist" &&
+              page !== "Data & reconciliation" && (
+                <div className="filters">
+                  <CalendarDays size={16} />
+                  <select
+                    aria-label="Date range"
+                    value={range}
+                    onChange={(e) => setRange(e.target.value)}
+                  >
+                    <option>All time</option>
+                    {availableMonths.map((month) => (
+                      <option key={month} value={month}>
+                        {monthName.format(new Date(month + "-01T00:00:00Z"))}
+                      </option>
+                    ))}
+                    <option>Last 30 days</option>
+                    <option>Custom range</option>
+                  </select>
+                </div>
+              )}
           </div>
-          {range === "Custom range" && (
-            <div className="customDates">
-              <label>
-                From{" "}
-                <input
-                  type="date"
-                  value={start}
-                  onChange={(e) => setStart(e.target.value)}
-                />
-              </label>
-              <label>
-                To{" "}
-                <input
-                  type="date"
-                  value={end}
-                  min={start}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
-              </label>
-            </div>
+          {page !== "Coaching tracker" &&
+            page !== "Sales team reporting" &&
+            page !== "Daily EOD checklist" &&
+            range === "Custom range" && (
+              <div className="customDates">
+                <label>
+                  From{" "}
+                  <input
+                    type="date"
+                    value={start}
+                    onChange={(e) => setStart(e.target.value)}
+                  />
+                </label>
+                <label>
+                  To{" "}
+                  <input
+                    type="date"
+                    value={end || trailingEnd}
+                    min={start}
+                    onChange={(e) => setEnd(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+          {page !== "Coaching tracker" &&
+            page !== "Sales team reporting" &&
+            page !== "Daily EOD checklist" &&
+            page !== "Data & reconciliation" && (
+              <div className="sourceStrip">
+                <span>
+                  <span className="snapshotDot" /> Data through {trailingEnd}{" "}
+                  <span className="stripDivider">·</span>{" "}
+                  {data.livePayments
+                    ? "Workbook + iClosed + Commas"
+                    : "Workbook + iClosed export"}
+                </span>
+                <button onClick={() => navigate("Data & reconciliation")}>
+                  View data sources <ArrowUpRight size={13} />
+                </button>
+              </div>
+            )}
+          {page === "Coaching tracker" && (
+            <CoachingTracker
+              key={trackerTarget.view + trackerTarget.query}
+              initialView={trackerTarget.view}
+              initialQuery={trackerTarget.query}
+            />
           )}
-          <div className="sourceStrip">
-            <span>
-              <span className="snapshotDot" /> Data through November 10, 2026{" "}
-              <span className="stripDivider">·</span> Workbook + iClosed export
-            </span>
-            <button onClick={() => navigate("Data & reconciliation")}>
-              View data sources <ArrowUpRight size={13} />
-            </button>
-          </div>
+          {page === "Sales team reporting" && <SalesReporting />}
+          {page === "Daily EOD checklist" && <EodChecklist />}
           {page === "Overview" && (
             <>
               <div className="sectionTitle">
@@ -923,9 +1101,7 @@ function App() {
                     <span className="attentionIcon">
                       <AlertCircle size={19} />
                     </span>
-                    <Badge tone="amber">
-                      {data.issues.length} items to review
-                    </Badge>
+                    <Badge tone="amber">{openIssues} items to review</Badge>
                   </div>
                   <h3>
                     A little attention,
@@ -1051,8 +1227,8 @@ function App() {
                   <div>
                     <h3>Cash attributed · trailing 30 days</h3>
                     <p>
-                      October 12–November 10 · setter and closer roles shown
-                      separately
+                      {trailingStart} to {trailingEnd} · setter and closer roles
+                      shown separately
                     </p>
                   </div>
                 </div>
@@ -1069,8 +1245,8 @@ function App() {
                       data.payments.filter(
                         (p) =>
                           p.Setter === name &&
-                          p.date >= "2026-10-12" &&
-                          p.date <= "2026-11-10",
+                          p.date >= trailingStart &&
+                          p.date <= trailingEnd,
                       ),
                       "amount",
                     ),
@@ -1078,8 +1254,8 @@ function App() {
                       data.payments.filter(
                         (p) =>
                           p.Closer === name &&
-                          p.date >= "2026-10-12" &&
-                          p.date <= "2026-11-10",
+                          p.date >= trailingStart &&
+                          p.date <= trailingEnd,
                       ),
                       "amount",
                     ),
@@ -1146,8 +1322,8 @@ function App() {
                   <div>
                     <h3>Calendar-month compensation</h3>
                     <p>
-                      Full monthly fee from start month. Overlapping pause days
-                      counted once.
+                      Ledger amounts for each coaching month, including
+                      recorded payments and outstanding balances.
                     </p>
                   </div>
                   <select
@@ -1155,16 +1331,10 @@ function App() {
                     value={coachMonth}
                     onChange={(e) => setCoachMonth(e.target.value)}
                   >
-                    <option value="2026-10">October 2026</option>
-                    <option value="2026-11">November 2026 · forecast</option>
-                    <option value="2026-12">December 2026 · forecast</option>
+                    {Object.keys(data.accruals).sort().map((month) => (
+                      <option key={month} value={month}>{month}</option>
+                    ))}
                   </select>
-                </div>
-                <div className="infoNote">
-                  {coachMonth === "2026-10"
-                    ? "Recomputed roster accrual; compare with the historical ledger below."
-                    : "Forecast from the imported roster; not an approved payable. Starts, pauses, and eligibility must be reverified."}{" "}
-                  Payout: {(data.accruals[coachMonth] || [])[0]?.payout}.
                 </div>
                 {table(data.accruals[coachMonth] || [], [
                   { label: "Student", key: "student" },
@@ -1176,11 +1346,14 @@ function App() {
                     label: "Amount",
                     render: (r) => <strong>{money(r.amount, 2)}</strong>,
                   },
+                  { label: "Paid", render: (r) => money(r.paid, 2) },
+                  { label: "Outstanding", render: (r) => money(r.outstanding, 2) },
+                  { label: "Status", key: "status" },
                 ])}
                 <div className="tableTotal">
-                  Calculated total{" "}
+                  Outstanding total{" "}
                   <strong>
-                    {money(sum(data.accruals[coachMonth] || [], "amount"), 2)}
+                    {money(sum(data.accruals[coachMonth] || [], "outstanding"), 2)}
                   </strong>
                 </div>
               </section>
@@ -1373,88 +1546,28 @@ function App() {
             </>
           )}
           {page === "Data & reconciliation" && (
-            <>
-              <div className="connectionBanner">
-                <Database size={25} />
-                <div>
-                  <h3>
-                    {data.storage === "supabase"
-                      ? "Connected to Supabase"
-                      : "Private local snapshot"}
-                  </h3>
-                  <p>
-                    {data.storage === "supabase"
-                      ? "Reading the imported source snapshot from your project."
-                      : "Supabase adapter and migration prepared. Project credentials are not configured yet."}
-                  </p>
-                </div>
-                <Badge tone={data.storage === "supabase" ? "green" : "amber"}>
-                  {data.storage === "supabase"
-                    ? "Connected"
-                    : "Connection pending"}
-                </Badge>
-              </div>
-              <section className="panel">
-                <div className="panelHeader">
-                  <div>
-                    <h3>Reconciliation queue</h3>
-                    <p>
-                      These records need review before payroll approval or
-                      financial decisions.
-                    </p>
-                  </div>
-                  <Badge tone="amber">{data.issues.length} open</Badge>
-                </div>
-                {data.issues.map((issue, i) => (
-                  <div className="issue" key={i}>
-                    <AlertCircle size={19} />
-                    <div>
-                      <h4>{issue.title}</h4>
-                      <p>{issue.detail}</p>
-                      <small>{issue.source}</small>
-                    </div>
-                    <Badge tone="amber">{issue.severity}</Badge>
-                  </div>
-                ))}
-              </section>
-              <section className="panel">
-                <div className="panelHeader">
-                  <div>
-                    <h3>Source inventory</h3>
-                    <p>
-                      All 21 financial tabs preserved with cached values,
-                      formulas, and original row numbers.
-                    </p>
-                  </div>
-                  <button className="button" onClick={load}>
-                    <RefreshCw size={15} /> Reload snapshot
-                  </button>
-                </div>
-                {table(
-                  [
-                    { name: "iClosed · Contacts", rows: data.contacts.length },
-                    ...data.inventory,
-                  ],
-                  [
-                    { label: "Worksheet", key: "name" },
-                    { label: "Preserved populated rows", key: "rows" },
-                  ],
-                )}
-              </section>
-              <div className="infoNote">
-                Bank and Commas webhooks are planned, not connected. This demo
-                is read-only and has no payment execution. Authentication and
-                staff permissions are required before public deployment.
-              </div>
-            </>
+            <WorkspaceOperations
+              data={data}
+              reviews={reviews}
+              onReview={(review) =>
+                setReviews((previous) => [
+                  ...previous.filter(
+                    (entry) => entry.issue_id !== review.issue_id,
+                  ),
+                  review,
+                ])
+              }
+              refreshDashboard={load}
+              openCoachingTracker={openCoachingTracker}
+            />
           )}
           <footer>
             <span>
               <BookOpen size={14} /> Built for the business behind the stories.
             </span>
             <span>
-              Snapshot · Nov 10, 2026 <span className="dotSep">·</span>{" "}
-              Financial Command Center
+              Snapshot · {data.asOf} <span className="dotSep">·</span> Financial
+              Command Center
             </span>
           </footer>
         </div>
@@ -1493,11 +1606,26 @@ function App() {
                 ["Paid at", detail["Paid at"]],
                 ["Payer email", detail.Email],
                 ["Offer", detail.Offer || "Not recorded"],
-                ["Processing fee", money(detail.fee, 2)],
-                ["Net received", money(detail.net, 2)],
+                [
+                  "Processing fee",
+                  detail["Processing fee"] == null
+                    ? "Pending"
+                    : money(detail.fee, 2),
+                ],
+                [
+                  "Net received",
+                  detail["Net received"] == null
+                    ? "Pending"
+                    : money(detail.net, 2),
+                ],
                 ["Setter", detail.Setter || "None recorded"],
                 ["Closer", detail.Closer || "None recorded"],
-                ["Source", `Payments · row ${detail._sourceRow}`],
+                [
+                  "Source",
+                  detail._sourceRow
+                    ? `Payments · row ${detail._sourceRow}`
+                    : detail._sourceSheet,
+                ],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>

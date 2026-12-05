@@ -1,6 +1,11 @@
 import fs from "node:fs/promises";
 import { createClient } from "@supabase/supabase-js";
-const payload = JSON.parse(await fs.readFile(".local/source.json", "utf8"));
+const payload = JSON.parse(
+  await fs.readFile(
+    process.env.FWB_SOURCE_PATH || ".local/source.json",
+    "utf8",
+  ),
+);
 const id = "fwb-workbook-import";
 const rows = [];
 for (const kind of ["finance", "contacts"])
@@ -156,6 +161,26 @@ for (const [table, items] of Object.entries(tables)) {
       `Duplicate stable identity in ${table}; review source records before import.`,
     );
   console.log(`${table}: ${items.length} records validated`);
+}
+if (process.env.FWB_STAGE_PATH) {
+  const stage = {
+    finance: payload.finance,
+    asOf: payload.asOf,
+    typed: Object.fromEntries(
+      Object.entries(tables).filter(([table]) => table !== "fwb_leads"),
+    ),
+  };
+  const csv =
+    "import_id,payload\n" +
+    payload.finance.sha256 +
+    ',"' +
+    JSON.stringify(stage).replaceAll('"', '""') +
+    '"\n';
+  await fs.writeFile(process.env.FWB_STAGE_PATH, csv, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  process.exit(0);
 }
 if (process.argv.includes("--dry-run")) {
   console.log("Dry run passed; no remote writes.");

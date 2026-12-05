@@ -1331,3 +1331,280 @@ footer > span:first-child {
   color: #994b32;
   margin-bottom: 0;
 }
+
+.tracker {
+  padding: 24px;
+}
+.tracker h3 {
+  margin: 24px 0 12px;
+}
+.tracker h4 {
+  margin: 16px 0 10px;
+}
+.tracker nav,
+.trackerFilters,
+.trackerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.tracker nav {
+  border-bottom: 1px solid #e1e8e6;
+  padding-bottom: 12px;
+}
+.tracker button,
+.tracker select,
+.tracker input,
+.tracker textarea {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid #d5dfdc;
+  border-radius: 7px;
+  color: #223b33;
+  background: white;
+}
+.tracker button {
+  cursor: pointer;
+}
+.tracker button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.tracker button[aria-current],
+.trackerDialog footer button:last-child,
+.trackerActions button {
+  background: #224c3e;
+  color: white;
+  border-color: #224c3e;
+}
+.trackerFilters {
+  margin-top: 14px;
+}
+.trackerActions {
+  margin-left: auto;
+}
+.tracker label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.trackerGrid {
+  overflow: auto;
+}
+.trackerGrid table {
+  min-width: max-content;
+  width: 100%;
+  border-collapse: collapse;
+}
+.trackerGrid td,
+.trackerGrid th {
+  padding: 9px;
+  border-bottom: 1px solid #e1e8e6;
+  text-align: left;
+}
+.trackerGrid td {
+  font-size: 0.9rem;
+  max-width: 460px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trackerProgress {
+  display: flex;
+  gap: 3px;
+}
+.trackerProgress button {
+  padding: 4px 5px;
+  min-width: 24px;
+}
+.trackerProgress .complete {
+  background: #d6f1e2;
+}
+.trackerProgress .pending {
+  background: #ffefc8;
+}
+.trackerEmpty {
+  color: #51655f;
+  padding: 22px 0;
+}
+.trackerAlert {
+  margin-top: 12px;
+  color: #8a2d2d;
+}
+.trackerStats,
+.trackerSettings {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.trackerStats > div,
+.trackerSettings > div {
+  padding: 14px;
+  border: 1px solid #d5dfdc;
+  border-radius: 8px;
+}
+.trackerStats dd {
+  margin: 5px 0 0;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+.trackerOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #152e29a0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.trackerDialog {
+  width: min(100%, 520px);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 24px;
+}
+.trackerDialog h3 {
+  margin-top: 0;
+}
+.trackerDialog form {
+  display: grid;
+  gap: 12px;
+}
+.trackerDialog textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+.trackerDialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.trackerSubmission {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.teamWorkspace {
+  max-width: 1250px;
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 44px);
+}
+.teamWorkspace > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.teamWorkspace > header p {
+  color: #51655f;
+  margin: 0 0 6px;
+}
+.teamWorkspace > header h1 {
+  margin: 0;
+}
+.teamWorkspace > nav {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.teamWorkspace > header button,
+.teamWorkspace > nav button {
+  padding: 8px 14px;
+  border: 1px solid #d5dfdc;
+  border-radius: 7px;
+  background: white;
+  color: #223b33;
+}
+.teamWorkspace > nav button[aria-current] {
+  background: #224c3e;
+  color: white;
+}
+.eodFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+  margin: 12px 0 18px;
+}
+.eodFields input {
+  min-width: 0;
+}
+.eodFields ~ label {
+  margin-bottom: 14px;
+}
+
+.workspaceSwitcher {
+  position: relative;
+}
+.workspaceToggle {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.workspaceToggle strong,
+.workspaceToggle small {
+  display: block;
+}
+.workspaceShortcuts {
+  position: absolute;
+  z-index: 15;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  padding: 8px;
+  border: 1px solid #46645a;
+  border-radius: 10px;
+  background: #183a31;
+  color: #f4f8f6;
+  box-shadow: 0 12px 24px #10251f5c;
+}
+.workspaceShortcuts span {
+  display: block;
+  padding: 6px 9px;
+  font-size: 0.78rem;
+  color: #c4d9d0;
+}
+.workspaceShortcuts button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 8px 9px;
+  cursor: pointer;
+}
+.workspaceShortcuts button:hover,
+.workspaceShortcuts button:focus-visible {
+  background: #365a50;
+}
+.operations td p {
+  margin: 4px 0 0;
+}
+.operations .modal form {
+  display: grid;
+  gap: 12px;
+}
+.operations .modal footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.operations .modal {
+  max-height: 90vh;
+  overflow: auto;
+}
+.operations button.issueLink {
+  font-weight: 700;
+  color: #224c3e;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+}

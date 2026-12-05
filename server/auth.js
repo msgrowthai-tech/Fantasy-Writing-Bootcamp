@@ -1,18 +1,27 @@
 import { createClient } from "@supabase/supabase-js";
-export function installAuth(app, { db, required, allowlist, secure }) {
+import { resolveStaff } from "./roles.js";
+export function installAuth(
+  app,
+  {
+    db,
+    required,
+    allowlist,
+    secure,
+    env = process.env,
+    clientIp = (req) => req.ip,
+  },
+) {
   const allowed = new Set(
     allowlist
       .split(",")
       .map((x) => x.trim().toLowerCase())
       .filter(Boolean),
   );
-  const auth =
-    process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY
-      ? createClient(
-          process.env.SUPABASE_URL,
-          process.env.SUPABASE_PUBLISHABLE_KEY,
-          { auth: { persistSession: false, autoRefreshToken: false } },
-        )
+  const createAuthClient = () =>
+    env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY
+      ? createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
       : null;
   const cookie = (token, age) =>
     `fwb_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${secure ? "; Secure" : ""}`;
@@ -20,7 +29,7 @@ export function installAuth(app, { db, required, allowlist, secure }) {
     if (
       req.get("origin") &&
       req.get("origin") !==
-        new URL(process.env.APP_ORIGIN || "http://localhost:3001").origin
+        new URL(env.APP_ORIGIN || "http://localhost:3001").origin
     )
       return res.status(403).json({ error: "Request origin not allowed." });
     next();
@@ -28,7 +37,7 @@ export function installAuth(app, { db, required, allowlist, secure }) {
   app.get("/api/session", async (req, res) => res.json({ required }));
   const attempts = new Map();
   app.post("/api/login", validOrigin, async (req, res) => {
-    const ip = req.ip,
+    const ip = clientIp(req),
       now = Date.now();
     let limit = attempts.get(ip);
     if (!limit || now > limit.reset) {
@@ -42,6 +51,7 @@ export function installAuth(app, { db, required, allowlist, secure }) {
       return res
         .status(429)
         .json({ error: "Too many attempts. Try again in 15 minutes." });
+    const auth = createAuthClient();
     if (!auth || !db || !allowed.size)
       return res
         .status(503)
@@ -52,7 +62,7 @@ export function installAuth(app, { db, required, allowlist, secure }) {
         : "";
     const password =
       typeof req.body?.password === "string" ? req.body.password : "";
-    if (!allowed.has(email) || password.length > 256)
+    if (!email || !password || password.length > 256)
       return res
         .status(401)
         .json({ error: "Unable to sign in with those credentials." });
@@ -64,8 +74,7 @@ export function installAuth(app, { db, required, allowlist, secure }) {
       if (
         error ||
         !data.session ||
-        !data.user.email_confirmed_at ||
-        !allowed.has(data.user.email?.toLowerCase())
+        !(await resolveStaff(db, data.user, allowed))
       )
         return res
           .status(401)
@@ -89,12 +98,10 @@ export function installAuth(app, { db, required, allowlist, secure }) {
     const password =
       typeof req.body?.password === "string" ? req.body.password : "";
     if (!db || !token)
-      return res
-        .status(401)
-        .json({
-          error:
-            "This setup link is missing or expired. Request a new password reset link.",
-        });
+      return res.status(401).json({
+        error:
+          "This setup link is missing or expired. Request a new password reset link.",
+      });
     if (password.length < 12 || password.length > 256)
       return res
         .status(400)
@@ -104,25 +111,19 @@ export function installAuth(app, { db, required, allowlist, secure }) {
       if (
         error ||
         !data.user?.id ||
-        !data.user.email_confirmed_at ||
-        !allowed.has(data.user.email?.toLowerCase())
+        !(await resolveStaff(db, data.user, allowed))
       )
-        return res
-          .status(401)
-          .json({
-            error:
-              "This setup link is invalid or the account is not authorized.",
-          });
+        return res.status(401).json({
+          error: "This setup link is invalid or the account is not authorized.",
+        });
       const result = await db.auth.admin.updateUserById(data.user.id, {
         password,
       });
       if (result.error)
-        return res
-          .status(400)
-          .json({
-            error:
-              "Unable to set this password. Try a different password or request a new setup link.",
-          });
+        return res.status(400).json({
+          error:
+            "Unable to set this password. Try a different password or request a new setup link.",
+        });
       res.set("Set-Cookie", cookie("", 0)).json({ ok: true });
     } catch {
       res
@@ -134,7 +135,10 @@ export function installAuth(app, { db, required, allowlist, secure }) {
     res.set("Set-Cookie", cookie("", 0)).json({ ok: true }),
   );
   app.use("/api", async (req, res, next) => {
-    if (!required) return next();
+    if (!required) {
+      req.staff = { role: "owner", name: "Local preview" };
+      return next();
+    }
     const raw = req.headers.cookie
       ?.split(";")
       .map((s) => s.trim())
@@ -144,12 +148,10 @@ export function installAuth(app, { db, required, allowlist, secure }) {
     try {
       const token = decodeURIComponent(raw.slice("fwb_session=".length));
       const { data, error } = await db.auth.getUser(token);
-      if (
-        error ||
-        !data.user?.email_confirmed_at ||
-        !allowed.has(data.user.email?.toLowerCase())
-      )
+      const staff = error ? null : await resolveStaff(db, data.user, allowed);
+      if (!staff)
         return res.status(401).json({ error: "Staff sign-in required." });
+      req.staff = staff;
       next();
     } catch {
       res.status(401).json({ error: "Staff sign-in required." });

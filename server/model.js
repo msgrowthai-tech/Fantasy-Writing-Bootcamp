@@ -14,7 +14,7 @@ export function records(source, sheet, kind = "finance") {
       ]),
     );
 }
-export function makeModel(s) {
+export function makeModel(s, { reconciliation: liveReconciliation } = {}) {
   const get = (n) => records(s, n);
   const payments = get("Payments").map((p) => ({
     ...p,
@@ -40,39 +40,79 @@ export function makeModel(s) {
   const metrics = Object.fromEntries(
     get("Dashboard").map((r) => [r.METRIC, r.VALUE]),
   );
-  const issues = [
-    {
+  const reconciliation = liveReconciliation || get("Reconciliation");
+  const bank = Object.fromEntries(
+    reconciliation.map((r) => [r.METRIC, r.VALUE]),
+  );
+  const calculated = bank["Calculated bank balance"];
+  const actual = bank["Actual bank balance"];
+  const variance = bank["Bank balance vs actual"];
+  const issues = [];
+  if (
+    typeof calculated !== "number" ||
+    typeof actual !== "number" ||
+    Math.abs(calculated - actual) > 0.01 ||
+    (typeof variance === "number" && Math.abs(variance) > 0.01)
+  ) {
+    issues.push({
+      id: "bank-balance",
       severity: "Review",
       title: "Bank balance is not reconciled",
-      detail:
-        "Workbook reports $150 calculated bank balance and $0 actual balance. Bank ledger has no transactions. Cash collected is not bank cash.",
-      source: "Reconciliation · rows 5–7",
-    },
-    {
-      severity: "Review",
-      title: "Conner Gibson is missing from the coaching roster",
-      detail:
-        "Student is assigned to Peter, but no roster entry or verified coaching start is present. Excluded from payroll until reviewed.",
-      source: "Students / Coaching Roster",
-    },
-    {
-      severity: "Pending",
-      title: "Josh McFarland has not started coaching",
-      detail:
-        "No start date; on indefinite break. No coach compensation is generated.",
-      source: "Coaching Roster · row 13",
-    },
-    ...payments
-      .filter((p) => p.manual)
-      .map((p) => ({
+      detail: `The workbook shows calculated balance ${typeof calculated === "number" ? "$" + calculated : "unknown"} and actual balance ${typeof actual === "number" ? "$" + actual : "unknown"}.`,
+      source: "Reconciliation · bank balance rows",
+    });
+  }
+  const rosterEmails = new Set(
+    roster.map((r) => r.Email?.toLowerCase()).filter(Boolean),
+  );
+  for (const student of students) {
+    const email = student["Email (unique)"]?.toLowerCase();
+    if (email && student.Coach && !rosterEmails.has(email))
+      issues.push({
+        id: `roster-gap:${email}`,
         severity: "Review",
-        title: `Manual payment · ${p.Student}`,
-        detail: p.Notes,
-        source: `Payments · row ${p._sourceRow}`,
-      })),
-  ];
+        title: `${student.Student} is missing from the coaching roster`,
+        detail: `Assigned to ${student.Coach} in Students. There is no matching coaching compensation roster entry.`,
+        source: "Students / Coaching Roster",
+      });
+  }
+  for (const assignment of roster.filter(
+    (row) =>
+      row.Email && !row["Start date"] && row["Payment verified?"] === "YES",
+  ))
+    issues.push({
+      id: `coach-start:${assignment.Email.toLowerCase()}`,
+      severity: "Pending",
+      title: `${assignment.Student} has not started coaching`,
+      detail:
+        "The coaching roster has no start date. No coaching accrual is calculated.",
+      source: `Coaching Roster · row ${assignment._sourceRow}`,
+    });
+  for (const payment of payments.filter((row) => row.manual))
+    issues.push({
+      id: `manual:${payment["Transaction ID"]}`,
+      severity: "Review",
+      title: `Manual payment · ${payment.Student}`,
+      detail: payment.Notes,
+      source: `Payments · row ${payment._sourceRow}`,
+    });
+  const missingNet = payments.filter(
+    (payment) =>
+      payment["Net received"] == null || payment["Net received"] === "",
+  ).length;
+  if (missingNet) {
+    issues.push({
+      id: "payments-missing-net",
+      severity: "Review",
+      title: "Payments missing net receipts",
+      detail: `${missingNet} payment rows have no recorded net amount. Net receipts total the recorded values.`,
+      source: "Payments",
+    });
+  }
   const sums = {
-    cash: payments.reduce((a, p) => a + p.amount, 0),
+    cash: payments
+      .filter((p) => p.Status?.trim().toLowerCase() === "succeeded")
+      .reduce((a, p) => a + p.amount, 0),
     fees: payments.reduce((a, p) => a + p.fee, 0),
     net: payments.reduce((a, p) => a + p.net, 0),
   };
@@ -83,6 +123,7 @@ export function makeModel(s) {
   ])
     if (Math.abs(sums[key] - metrics[label]) > 0.01)
       issues.push({
+        id: `totals-difference:${key}`,
         severity: "Review",
         title: `${label} differs from detail`,
         detail: `Payments total ${sums[key]}; dashboard cached value ${metrics[label]}.`,
@@ -112,6 +153,32 @@ export function makeModel(s) {
     })),
     hashes: { finance: s.finance.sha256, contacts: s.contacts.sha256 },
   };
+}
+export function coachPeriods(ledger, roster) {
+  const assignments = new Map(roster.map((row) => [row.Email?.toLowerCase(), row]));
+  const periods = {};
+  for (const row of ledger) {
+    const period = row["Period start"]?.slice(0, 10);
+    if (!period) continue;
+    const email = row["Student email"]?.toLowerCase();
+    const assignment = assignments.get(email);
+    const amount = number(row["Amount due"]);
+    const paid = number(row["Paid amount"]);
+    (periods[period.slice(0, 7)] ??= []).push({
+      student: assignment?.Student || email,
+      email,
+      coach: row.Coach,
+      program: row.Program || assignment?.Program,
+      rate: number(assignment?.["Monthly rate"]),
+      pausedDays: number(row["Paused days"]),
+      period,
+      amount,
+      paid,
+      outstanding: Math.max(0, Math.round((amount - paid) * 100) / 100),
+      status: row.Status,
+    });
+  }
+  return periods;
 }
 export function coachAccrual(roster, pauses, month) {
   const [y, m] = month.split("-").map(Number),

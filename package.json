@@ -24,6 +24,8 @@
     "recharts": "^3.4.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.6",
+    "cf": "^1.0.0-rc.6",
     "playwright": "^1.65.0",
     "prettier": "^3.9.10",
     "vite": "^7.2.0"
