@@ -29,7 +29,7 @@ test("connect stores encrypted credentials, reload exposes only metrics, and syn
     assert.equal(options.redirect, "error");
     assert.equal(new URL(url).searchParams.get("transactionType"), "WON");
     return unavailable ? Response.json({}, { status: 401 }) :
-      Response.json({ data: { count: 1, deals: [{ id: 99, value: 4900 }] } });
+      Response.json({ data: { count: "1", deals: [{ id: "99", value: 4900 }] } });
   });
   const db = { from(table) {
     assert.equal(table, "source_snapshots");

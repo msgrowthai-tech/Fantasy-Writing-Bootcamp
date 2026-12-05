@@ -19,12 +19,23 @@ const iClosedErrors = new Map([
   [429, "iClosed rate limited this request (HTTP 429). Wait a minute and try again."],
 ]);
 
+class DealsSyncError extends Error {}
+
 async function json(url, options) {
-  const response = await fetch(url, {
-    ...options, redirect: "error", signal: AbortSignal.timeout(8000),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      ...options, redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new DealsSyncError("Could not reach iClosed before the request ended. Try again in a minute.");
+  }
   if (!response.ok) throw new ProviderHttpError(response.status);
-  return response.json();
+  try {
+    return await response.json();
+  } catch {
+    throw new DealsSyncError("iClosed returned a response the app could not read as JSON.");
+  }
 }
 
 function encryptedCredentials(secret, provider, value, decrypt = false) {
@@ -60,19 +71,29 @@ async function pull(provider, credentials, db) {
       const query = new URLSearchParams({
         transactionType: "WON", limit: "200", page: String(page), timeFrom: from, timeTo: until,
       });
-      const { data } = await json("https://public.api.iclosed.io/v1/deals?" + query, {
-        headers: { Authorization: "Bearer " + credentials.apiKey },
+      const body = await json("https://public.api.iclosed.io/v1/deals?" + query, {
+        headers: { Authorization: "Bearer " + credentials.apiKey, Accept: "application/json" },
       });
-      if (!Array.isArray(data?.deals) || !Number.isSafeInteger(data.count) ||
-          data.count < 0 || data.deals.some((deal) => !Number.isSafeInteger(deal.id)))
-        throw new Error("Invalid deals response");
-      for (const { id, time, value } of data.deals) {
-        deals.set(id, { id, time, value: Number.isFinite(Number(value)) && value != null ? Number(value) : null });
+      const data = body?.data ?? body;
+      const rows = Array.isArray(data) ? data : data?.deals;
+      if (!Array.isArray(rows))
+        throw new DealsSyncError("iClosed replied, but its response did not include a Deals list.");
+      for (const { id, time, value } of rows) {
+        const validId = (typeof id === "string" && id.trim()) || Number.isSafeInteger(id);
+        if (!validId)
+          throw new DealsSyncError("iClosed returned a deal without a usable ID. The last saved sync is intact.");
+        deals.set(String(id), { id, time, value: Number.isFinite(Number(value)) && value != null ? Number(value) : null });
       }
-      if ((page + 1) * 200 >= data.count && deals.size === data.count)
+      const reportedCount = data?.count ?? body?.count;
+      const total = typeof reportedCount === "number" || (typeof reportedCount === "string" && /^\d+$/.test(reportedCount))
+        ? Number(reportedCount) : null;
+      if ((Number.isSafeInteger(total) && deals.size >= total) ||
+          (total === null && rows.length < 200))
         return { won: deals.size, deals: [...deals.values()] };
+      if (rows.length === 0)
+        throw new DealsSyncError("iClosed reported more deals than it returned. Try again to finish the sync.");
     }
-    throw new Error("Could not retrieve all deals");
+    throw new DealsSyncError("iClosed did not return all Deals pages within the sync limit.");
   }
   const session = await json(airwallex + "/authentication/login", {
     method: "POST",
@@ -159,8 +180,10 @@ export function installIntegrations(app, db, env) {
       metrics = await pull(provider, credentials, db);
     } catch (error) {
       const message = provider === "iclosed"
-        ? (error instanceof ProviderHttpError && iClosedErrors.get(error.status)) ||
-          "The iClosed Deals sync could not complete. Your previous saved data is still available."
+        ? (error instanceof ProviderHttpError &&
+          (iClosedErrors.get(error.status) || `iClosed returned HTTP ${error.status}. Try again shortly.`)) ||
+          (error instanceof DealsSyncError && error.message) ||
+          "The iClosed Deals response could not be processed. Your last saved sync is intact."
         : "The provider could not be read. Check the key, read permissions, and provider status.";
       return res.status(502).json({ error: message });
     }
