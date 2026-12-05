@@ -59,7 +59,7 @@ test("connect stores encrypted credentials, reload exposes only metrics, and syn
   };
   const req = {
     params: { provider: "iclosed", action: "connect" },
-    get: () => origin, is: () => true, body: { apiKey: key },
+    get: () => origin, is: () => true, body: { apiKey: " " + key + " " },
   };
   await mutate(req, res);
   assert.equal(res.code, 200);
@@ -78,6 +78,7 @@ test("connect stores encrypted credentials, reload exposes only metrics, and syn
   unavailable = true;
   await mutate(req, res);
   assert.equal(res.code, 502);
+  assert.match(res.data.error, /iClosed rejected the API key.*401/);
   await read({}, res);
   assert.equal(res.data.iclosed.won, 1);
 });

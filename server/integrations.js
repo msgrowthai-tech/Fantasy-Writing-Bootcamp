@@ -5,11 +5,25 @@ import { requireRole } from "./roles.js";
 const providers = ["commas", "iclosed", "airwallex"];
 const airwallex = "https://api.airwallex.com/api/v1";
 
+class ProviderHttpError extends Error {
+  constructor(status) {
+    super("Provider request failed");
+    this.status = status;
+  }
+}
+
+const iClosedErrors = new Map([
+  [400, "iClosed rejected the Deals request (HTTP 400)."],
+  [401, "iClosed rejected the API key (HTTP 401). Check that the key is active and paste the full key starting with iclosed_."],
+  [403, "iClosed accepted the key but denied Deals access (HTTP 403). Enable Deals read access for the key."],
+  [429, "iClosed rate limited this request (HTTP 429). Wait a minute and try again."],
+]);
+
 async function json(url, options) {
   const response = await fetch(url, {
     ...options, redirect: "error", signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error("Provider request failed");
+  if (!response.ok) throw new ProviderHttpError(response.status);
   return response.json();
 }
 
@@ -122,11 +136,14 @@ export function installIntegrations(app, db, env) {
       if (result.error) throw result.error;
       row = result.data;
       if (action === "connect") {
-        const { apiKey, clientId } = req.body || {};
+        const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : null;
+        const clientId = typeof req.body?.clientId === "string" ? req.body.clientId.trim() : null;
         if (typeof apiKey !== "string" || !/^[!-~]{8,1000}$/.test(apiKey) ||
           (provider === "iclosed" && !apiKey.startsWith("iclosed_")) ||
           (provider === "airwallex" && (typeof clientId !== "string" || !/^[!-~]{1,200}$/.test(clientId))))
-          return res.status(400).json({ error: "Check the credential format and try again." });
+          return res.status(400).json({ error: provider === "iclosed"
+            ? "Paste the full iClosed API key starting with iclosed_, without the Bearer prefix."
+            : "Check the credential format and try again." });
         credentials = provider === "airwallex" ? { apiKey, clientId } : { apiKey };
       } else {
         credentials = row?.payload.credentials
@@ -140,8 +157,12 @@ export function installIntegrations(app, db, env) {
     let metrics;
     try {
       metrics = await pull(provider, credentials, db);
-    } catch {
-      return res.status(502).json({ error: "The provider could not be read. Check the key, read permissions, and provider status." });
+    } catch (error) {
+      const message = provider === "iclosed"
+        ? (error instanceof ProviderHttpError && iClosedErrors.get(error.status)) ||
+          "The iClosed Deals sync could not complete. Your previous saved data is still available."
+        : "The provider could not be read. Check the key, read permissions, and provider status.";
+      return res.status(502).json({ error: message });
     }
     try {
       const checkedAt = new Date().toISOString();
