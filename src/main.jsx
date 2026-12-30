@@ -54,6 +54,7 @@ import SalesReporting from "./SalesReporting.jsx";
 import { paymentSource, paymentStatus } from "../shared/payment-status.js";
 import Integrations from "./Integrations.jsx";
 import CoachingTracker from "./CoachingTracker.jsx";
+import CommissionStatement from "./CommissionStatement.jsx";
 const money = (v, d = 0) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -1182,6 +1183,16 @@ function App() {
                   "Lifetime · not bank reconciled",
                 )}
               </div>
+              <CommissionStatement
+                ledger={selectedCommissions}
+                payments={payments}
+                period={
+                  range === "Custom range" ? `${start} to ${end || trailingEnd}`
+                    : range === "Last 30 days" ? `${trailingStart} to ${trailingEnd}`
+                    : availableMonths.includes(range) ? monthName.format(new Date(`${range}-01`))
+                    : range
+                }
+              />
               <section className="panel">
                 <div className="panelHeader">
                   <div>
