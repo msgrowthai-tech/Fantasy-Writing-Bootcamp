@@ -39,18 +39,34 @@ async function json(url, options) {
 }
 
 async function airwallexJson(path, options, step) {
+  let response;
   try {
-    return await json(airwallex + path, options);
+    response = await fetch(airwallex + path, {
+      ...options,
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch (error) {
-    if (!(error instanceof ProviderHttpError))
-      throw new IntegrationSyncError(`The Airwallex ${step} request did not return readable JSON. Try again shortly.`);
-    const code = error.status;
+    const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+    throw new IntegrationSyncError(timedOut
+      ? `The Airwallex ${step} request timed out.`
+      : `The Command Center could not reach Airwallex for ${step}.`);
+  }
+  if (response.status >= 300 && response.status < 400)
+    throw new IntegrationSyncError(`Airwallex redirected the ${step} request (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const code = response.status;
     const hint = step === "login" && (code === 400 || code === 401)
       ? " Use the production Client ID and API key from the same scoped key."
       : code === 403
         ? " Check the key’s account scope, Balances Read permission, and IP allowlist."
         : code === 429 ? " Wait a minute and try again." : "";
     throw new IntegrationSyncError(`Airwallex ${step} failed (HTTP ${code}).${hint}`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new IntegrationSyncError(`Airwallex returned an unreadable ${step} response (HTTP ${response.status}).`);
   }
 }
 
@@ -113,7 +129,13 @@ async function pull(provider, credentials, db) {
   }
   const session = await airwallexJson("/authentication/login", {
     method: "POST",
-    headers: { "x-client-id": credentials.clientId, "x-api-key": credentials.apiKey, Accept: "application/json" },
+    headers: {
+      "x-client-id": credentials.clientId,
+      "x-api-key": credentials.apiKey,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: "{}",
   }, "login");
   if (typeof session.token !== "string" || !session.token) throw new IntegrationSyncError("Airwallex login succeeded without returning an access token.");
   const balances = await airwallexJson("/balances/current?account_type=cash", {
