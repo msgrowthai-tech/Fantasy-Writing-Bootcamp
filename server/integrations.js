@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { webcrypto } from "node:crypto";
 import { readCommasPayments } from "./commas-payments.js";
 import { requireRole } from "./roles.js";
 
@@ -70,18 +70,31 @@ async function airwallexJson(path, options, step) {
   }
 }
 
-function encryptedCredentials(secret, provider, value, decrypt = false) {
-  const key = Buffer.from(hkdfSync("sha256", secret, "fwb-integrations", provider, 32));
+async function encryptedCredentials(secret, provider, value, decrypt = false) {
+  const encoder = new TextEncoder();
+  const material = await webcrypto.subtle.importKey(
+    "raw", encoder.encode(secret), "HKDF", false, ["deriveKey"],
+  );
+  const key = await webcrypto.subtle.deriveKey({
+    name: "HKDF",
+    hash: "SHA-256",
+    salt: encoder.encode("fwb-integrations"),
+    info: encoder.encode(provider),
+  }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   if (decrypt) {
     const [iv, tag, ciphertext] = value.split(".").map((part) => Buffer.from(part, "base64url"));
-    const cipher = createDecipheriv("aes-256-gcm", key, iv);
-    cipher.setAuthTag(tag);
-    return JSON.parse(Buffer.concat([cipher.update(ciphertext), cipher.final()]));
+    const clear = await webcrypto.subtle.decrypt(
+      { name: "AES-GCM", iv }, key, Buffer.concat([ciphertext, tag]),
+    );
+    return JSON.parse(new TextDecoder().decode(clear));
   }
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
-  return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString("base64url")).join(".");
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const encoded = new Uint8Array(await webcrypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(value)),
+  ));
+  const tag = encoded.slice(-16);
+  const ciphertext = encoded.slice(0, -16);
+  return [iv, tag, ciphertext].map((part) => Buffer.from(part).toString("base64url")).join(".");
 }
 
 async function pull(provider, credentials, db) {
@@ -206,7 +219,7 @@ export function installIntegrations(app, db, env) {
         credentials = provider === "airwallex" ? { apiKey, clientId } : { apiKey };
       } else {
         credentials = row?.payload.credentials
-          ? encryptedCredentials(secret, provider, row.payload.credentials, true)
+          ? await encryptedCredentials(secret, provider, row.payload.credentials, true)
           : defaults[provider];
       }
     } catch {
@@ -227,17 +240,25 @@ export function installIntegrations(app, db, env) {
           : "The provider could not be read. Check the key, read permissions, and provider status.";
       return res.status(502).json({ error: message });
     }
+    let savedCredentials = row?.payload.credentials;
+    if (action === "connect") {
+      try {
+        savedCredentials = await encryptedCredentials(secret, provider, credentials);
+      } catch {
+        return res.status(503).json({ error: "The provider responded, but the Command Center could not encrypt the connection." });
+      }
+    }
     try {
       const checkedAt = new Date().toISOString();
-      const payload = { metrics, checkedAt, credentials: action === "connect"
-        ? encryptedCredentials(secret, provider, credentials)
-        : row?.payload.credentials };
+      const payload = { metrics, checkedAt, credentials: savedCredentials };
       const update = { payload, imported_at: checkedAt };
       const result = row
         ? await table().update(update).eq("id", id).eq("imported_at", row.imported_at).select("id")
         : await table().insert({ id, ...update }).select("id");
       if (result.error?.code === "23505" || (!result.error && !result.data?.length))
         return res.status(409).json({ error: "This connection changed during sync. Try again." });
+      if (result.error?.code === "42501")
+        return res.status(503).json({ error: "Supabase denied permission to save the integration (42501)." });
       if (result.error) throw result.error;
       res.json(summary(provider, { payload }));
     } catch {
