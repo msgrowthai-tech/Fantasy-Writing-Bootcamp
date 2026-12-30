@@ -19,7 +19,7 @@ const iClosedErrors = new Map([
   [429, "iClosed rate limited this request (HTTP 429). Wait a minute and try again."],
 ]);
 
-class DealsSyncError extends Error {}
+class IntegrationSyncError extends Error {}
 
 async function json(url, options) {
   let response;
@@ -28,13 +28,29 @@ async function json(url, options) {
       ...options, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new DealsSyncError("Could not reach iClosed before the request ended. Try again in a minute.");
+    throw new IntegrationSyncError("Could not reach iClosed before the request ended. Try again in a minute.");
   }
   if (!response.ok) throw new ProviderHttpError(response.status);
   try {
     return await response.json();
   } catch {
-    throw new DealsSyncError("iClosed returned a response the app could not read as JSON.");
+    throw new IntegrationSyncError("iClosed returned a response the app could not read as JSON.");
+  }
+}
+
+async function airwallexJson(path, options, step) {
+  try {
+    return await json(airwallex + path, options);
+  } catch (error) {
+    if (!(error instanceof ProviderHttpError))
+      throw new IntegrationSyncError(`The Airwallex ${step} request did not return readable JSON. Try again shortly.`);
+    const code = error.status;
+    const hint = step === "login" && (code === 400 || code === 401)
+      ? " Use the production Client ID and API key from the same scoped key."
+      : code === 403
+        ? " Check the key’s account scope, Balances Read permission, and IP allowlist."
+        : code === 429 ? " Wait a minute and try again." : "";
+    throw new IntegrationSyncError(`Airwallex ${step} failed (HTTP ${code}).${hint}`);
   }
 }
 
@@ -77,11 +93,11 @@ async function pull(provider, credentials, db) {
       const data = body?.data ?? body;
       const rows = Array.isArray(data) ? data : data?.deals;
       if (!Array.isArray(rows))
-        throw new DealsSyncError("iClosed replied, but its response did not include a Deals list.");
+        throw new IntegrationSyncError("iClosed replied, but its response did not include a Deals list.");
       for (const { id, time, value } of rows) {
         const validId = (typeof id === "string" && id.trim()) || Number.isSafeInteger(id);
         if (!validId)
-          throw new DealsSyncError("iClosed returned a deal without a usable ID. The last saved sync is intact.");
+          throw new IntegrationSyncError("iClosed returned a deal without a usable ID. The last saved sync is intact.");
         deals.set(String(id), { id, time, value: Number.isFinite(Number(value)) && value != null ? Number(value) : null });
       }
       const reportedCount = data?.count ?? body?.count;
@@ -91,22 +107,22 @@ async function pull(provider, credentials, db) {
           (total === null && rows.length < 200))
         return { won: deals.size, deals: [...deals.values()] };
       if (rows.length === 0)
-        throw new DealsSyncError("iClosed reported more deals than it returned. Try again to finish the sync.");
+        throw new IntegrationSyncError("iClosed reported more deals than it returned. Try again to finish the sync.");
     }
-    throw new DealsSyncError("iClosed did not return all Deals pages within the sync limit.");
+    throw new IntegrationSyncError("iClosed did not return all Deals pages within the sync limit.");
   }
-  const session = await json(airwallex + "/authentication/login", {
+  const session = await airwallexJson("/authentication/login", {
     method: "POST",
-    headers: { "x-client-id": credentials.clientId, "x-api-key": credentials.apiKey },
-  });
-  if (typeof session.token !== "string" || !session.token) throw new Error("Invalid token response");
-  const balances = await json(airwallex + "/balances/current?account_type=cash", {
-    headers: { Authorization: "Bearer " + session.token },
-  });
+    headers: { "x-client-id": credentials.clientId, "x-api-key": credentials.apiKey, Accept: "application/json" },
+  }, "login");
+  if (typeof session.token !== "string" || !session.token) throw new IntegrationSyncError("Airwallex login succeeded without returning an access token.");
+  const balances = await airwallexJson("/balances/current?account_type=cash", {
+    headers: { Authorization: "Bearer " + session.token, Accept: "application/json" },
+  }, "balance lookup");
   if (!Array.isArray(balances) || balances.some((row) =>
     !/^[A-Z]{3}$/.test(row.currency) ||
     !Number.isFinite(row.available_amount) || !Number.isFinite(row.pending_amount)))
-    throw new Error("Invalid balance response");
+    throw new IntegrationSyncError("Airwallex accepted the key but returned an unexpected balance format.");
   return { balances: balances.map((row) => ({
     currency: row.currency, available: row.available_amount, pending: row.pending_amount,
   })) };
@@ -182,9 +198,11 @@ export function installIntegrations(app, db, env) {
       const message = provider === "iclosed"
         ? (error instanceof ProviderHttpError &&
           (iClosedErrors.get(error.status) || `iClosed returned HTTP ${error.status}. Try again shortly.`)) ||
-          (error instanceof DealsSyncError && error.message) ||
+          (error instanceof IntegrationSyncError && error.message) ||
           "The iClosed Deals response could not be processed. Your last saved sync is intact."
-        : "The provider could not be read. Check the key, read permissions, and provider status.";
+        : provider === "airwallex" && error instanceof IntegrationSyncError
+          ? error.message
+          : "The provider could not be read. Check the key, read permissions, and provider status.";
       return res.status(502).json({ error: message });
     }
     try {
